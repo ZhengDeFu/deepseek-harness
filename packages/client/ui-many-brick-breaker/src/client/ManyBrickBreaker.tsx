@@ -4,9 +4,13 @@ import type { SidebarFooterActionOwnerProps } from '@deepseek-ai/dsh-client-ui-s
 import css from './ManyBrickBreaker.module.css'
 
 type Brick = { x: number; y: number; alive: boolean; hard: boolean; points: number; color: string }
-type Game = { paddleX: number; ballX: number; ballY: number; vx: number; vy: number; running: boolean; paused: boolean; score: number; lives: number; won: boolean; over: boolean; bricks: Brick[] }
-const W = 960, H = 600, PW = 170, PH = 18, BY = 550, R = 8
-const PADDLE_SPEED = 430
+type PowerUpType = 'expand' | 'slow' | 'life' | 'multiball'
+type PowerUp = { type: PowerUpType; x: number; y: number }
+type ExtraBall = { x: number; y: number; vx: number; vy: number }
+type Game = { paddleX: number; paddleWidth: number; ballX: number; ballY: number; vx: number; vy: number; running: boolean; paused: boolean; score: number; lives: number; won: boolean; over: boolean; bricks: Brick[]; powerUps: PowerUp[]; extraBalls: ExtraBall[]; expandTime: number }
+const W = 960, H = 600, BASE_PW = 170, EXPANDED_PW = 245, PH = 18, BY = 550, R = 8
+const PADDLE_SPEED = 430, DROP_CHANCE = .14, POWER_UP_SPEED = 120, EFFECT_SECONDS = 15
+const POWER_UP_STYLE: Record<PowerUpType, { label: string; color: string }> = { expand: { label: 'E', color: '#38bdf8' }, slow: { label: 'S', color: '#a78bfa' }, life: { label: '♥', color: '#fb7185' }, multiball: { label: '×3', color: '#fbbf24' } }
 
 function fresh(): Game {
   const bricks: Brick[] = []
@@ -14,21 +18,66 @@ function fresh(): Game {
     const hard = row === 0 && col % 3 === 0
     bricks.push({ x: 32 + col * 64, y: 62 + row * 30, alive: true, hard, points: hard ? 0 : row < 3 ? 10 : 5, color: hard ? '#667085' : row < 3 ? '#ef5b5b' : '#32c57a' })
   }
-  return { paddleX: (W - PW) / 2, ballX: W / 2, ballY: BY - R, vx: 220, vy: -290, running: false, paused: false, score: 0, lives: 3, won: false, over: false, bricks }
+  return { paddleX: (W - BASE_PW) / 2, paddleWidth: BASE_PW, ballX: W / 2, ballY: BY - R, vx: 220, vy: -290, running: false, paused: false, score: 0, lives: 3, won: false, over: false, bricks, powerUps: [], extraBalls: [], expandTime: 0 }
 }
 
-function resetBall(g: Game) { g.running = false; g.ballX = g.paddleX + PW / 2; g.ballY = BY - R; g.vx = 220; g.vy = -290 }
+function resetBall(g: Game) { g.running = false; g.ballX = g.paddleX + g.paddleWidth / 2; g.ballY = BY - R; g.vx = 220; g.vy = -290 }
+
+function spawnPowerUp(g: Game, brick: Brick) {
+  if (Math.random() >= DROP_CHANCE) return
+  const roll = Math.random() * 74
+  const type: PowerUpType = roll < 28 ? 'expand' : roll < 52 ? 'slow' : roll < 60 ? 'life' : 'multiball'
+  g.powerUps.push({ type, x: brick.x + 29, y: brick.y + 11 })
+}
+
+function applyPowerUp(g: Game, type: PowerUpType) {
+  if (type === 'expand') { g.paddleWidth = EXPANDED_PW; g.expandTime = EFFECT_SECONDS; g.paddleX = Math.min(g.paddleX, W - g.paddleWidth) }
+  else if (type === 'slow') { const speed = Math.hypot(g.vx, g.vy); if (speed > 300) { const scale = Math.max(300, speed * .8) / speed; g.vx *= scale; g.vy *= scale } }
+  else if (type === 'life') g.lives = Math.min(5, g.lives + 1)
+  else if (g.running) {
+    const speed = Math.max(340, Math.hypot(g.vx, g.vy))
+    g.extraBalls.push({ x: g.ballX, y: g.ballY, vx: -speed * .72, vy: -speed * .7 }, { x: g.ballX, y: g.ballY, vx: speed * .72, vy: -speed * .7 })
+  }
+}
+
+function stepExtraBall(g: Game, ball: ExtraBall, dt: number): boolean {
+  ball.x += ball.vx * dt; ball.y += ball.vy * dt
+  if (ball.x < R) { ball.x = R; ball.vx = Math.abs(ball.vx) }
+  if (ball.x > W - R) { ball.x = W - R; ball.vx = -Math.abs(ball.vx) }
+  if (ball.y < R) { ball.y = R; ball.vy = Math.abs(ball.vy) }
+  if (ball.y > H + R) return false
+  if (ball.vy > 0 && ball.y + R >= BY && ball.y - R <= BY + PH && ball.x >= g.paddleX && ball.x <= g.paddleX + g.paddleWidth) {
+    ball.y = BY - R; const offset = Math.max(-1, Math.min(1, (ball.x - (g.paddleX + g.paddleWidth / 2)) / (g.paddleWidth / 2))); const speed = Math.max(340, Math.hypot(ball.vx, ball.vy)); const angle = offset * Math.PI * .36; ball.vx = speed * Math.sin(angle); ball.vy = -speed * Math.cos(angle)
+  }
+  for (const b of g.bricks) {
+    if (!b.alive || ball.x + R < b.x || ball.x - R > b.x + 58 || ball.y + R < b.y || ball.y - R > b.y + 22) continue
+    const left = ball.x + R - b.x, right = b.x + 58 - (ball.x - R), top = ball.y + R - b.y, bottom = b.y + 22 - (ball.y - R)
+    if (Math.min(left, right) < Math.min(top, bottom)) { if (left < right) { ball.x = b.x - R; ball.vx = -Math.abs(ball.vx) } else { ball.x = b.x + 58 + R; ball.vx = Math.abs(ball.vx) } }
+    else if (top < bottom) { ball.y = b.y - R; ball.vy = -Math.abs(ball.vy) } else { ball.y = b.y + 22 + R; ball.vy = Math.abs(ball.vy) }
+    if (!b.hard) { b.alive = false; g.score += b.points; spawnPowerUp(g, b) }
+    break
+  }
+  return true
+}
 
 function step(g: Game, dt: number) {
-  if (!g.running || g.paused || g.won || g.over) { if (!g.running) { g.ballX = g.paddleX + PW / 2; g.ballY = BY - R } return }
+  if (g.paused || g.won || g.over) return
+  if (g.expandTime > 0) { g.expandTime -= dt; if (g.expandTime <= 0) { g.paddleWidth = BASE_PW; g.paddleX = Math.min(g.paddleX, W - BASE_PW) } }
+  for (const item of g.powerUps) item.y += POWER_UP_SPEED * dt
+  g.powerUps = g.powerUps.filter((item) => {
+    if (item.y + 12 >= BY && item.y - 12 <= BY + PH && item.x + 16 >= g.paddleX && item.x - 16 <= g.paddleX + g.paddleWidth) { applyPowerUp(g, item.type); return false }
+    return item.y < H + 20
+  })
+  if (!g.running) { g.ballX = g.paddleX + g.paddleWidth / 2; g.ballY = BY - R; return }
+  g.extraBalls = g.extraBalls.filter(ball => stepExtraBall(g, ball, dt))
   g.ballX += g.vx * dt; g.ballY += g.vy * dt
   if (g.ballX < R) { g.ballX = R; g.vx = Math.abs(g.vx) }
   if (g.ballX > W - R) { g.ballX = W - R; g.vx = -Math.abs(g.vx) }
   if (g.ballY < R) { g.ballY = R; g.vy = Math.abs(g.vy) }
   if (g.ballY > H + R) { g.lives--; if (g.lives <= 0) { g.over = true; g.running = false } else resetBall(g); return }
-  if (g.vy > 0 && g.ballY + R >= BY && g.ballY - R <= BY + PH && g.ballX >= g.paddleX && g.ballX <= g.paddleX + PW) {
+  if (g.vy > 0 && g.ballY + R >= BY && g.ballY - R <= BY + PH && g.ballX >= g.paddleX && g.ballX <= g.paddleX + g.paddleWidth) {
     g.ballY = BY - R
-    const offset = Math.max(-1, Math.min(1, (g.ballX - (g.paddleX + PW / 2)) / (PW / 2)))
+    const offset = Math.max(-1, Math.min(1, (g.ballX - (g.paddleX + g.paddleWidth / 2)) / (g.paddleWidth / 2)))
     const speed = Math.max(340, Math.hypot(g.vx, g.vy))
     const angle = offset * Math.PI * .36
     g.vx = speed * Math.sin(angle); g.vy = -speed * Math.cos(angle)
@@ -43,7 +92,7 @@ function step(g: Game, dt: number) {
       else { g.ballX = b.x + 58 + R; g.vx = Math.abs(g.vx) }
     } else if (overlapTop < overlapBottom) { g.ballY = b.y - R; g.vy = -Math.abs(g.vy) }
     else { g.ballY = b.y + 22 + R; g.vy = Math.abs(g.vy) }
-    if (!b.hard) { b.alive = false; g.score += b.points }
+    if (!b.hard) { b.alive = false; g.score += b.points; spawnPowerUp(g, b) }
     break
   }
   if (!g.bricks.some(b => b.alive && !b.hard)) { g.won = true; g.running = false }
@@ -81,9 +130,11 @@ function paint(c: CanvasRenderingContext2D, g: Game) {
   }
 
   c.save(); c.shadowColor = '#55c7ff'; c.shadowBlur = 20
+  for (const item of g.powerUps) { const style = POWER_UP_STYLE[item.type]; c.save(); c.shadowColor = style.color; c.shadowBlur = 16; c.fillStyle = style.color; rounded(c, item.x - 16, item.y - 11, 32, 22, 8); c.fill(); c.fillStyle = '#fff'; c.font = '800 14px system-ui'; c.textAlign = 'center'; c.fillText(style.label, item.x, item.y + 5); c.restore() }
+  c.textAlign = 'start'
   const paddle = c.createLinearGradient(g.paddleX, BY, g.paddleX, BY + PH); paddle.addColorStop(0, '#9be7ff'); paddle.addColorStop(1, '#2788e8')
-  c.fillStyle = paddle; rounded(c, g.paddleX, BY, PW, PH, 8); c.fill(); c.restore()
-  c.save(); c.shadowColor = '#fff'; c.shadowBlur = 18; c.fillStyle = '#fff'; c.beginPath(); c.arc(g.ballX, g.ballY, R, 0, Math.PI * 2); c.fill(); c.restore()
+  c.fillStyle = paddle; rounded(c, g.paddleX, BY, g.paddleWidth, PH, 8); c.fill(); c.restore()
+  c.save(); c.shadowColor = '#fff'; c.shadowBlur = 18; c.fillStyle = '#fff'; c.beginPath(); c.arc(g.ballX, g.ballY, R, 0, Math.PI * 2); for (const ball of g.extraBalls) { c.moveTo(ball.x + R, ball.y); c.arc(ball.x, ball.y, R, 0, Math.PI * 2) } c.fill(); c.restore()
 
   const message: readonly [string, string] | null = g.won ? ['LEVEL CLEARED!', 'Press R to play again'] : g.over ? ['GAME OVER', 'Press R to try again'] : g.paused ? ['PAUSED', 'Press P to continue'] : !g.running ? ['READY?', 'Space or click to launch'] : null
   if (message) {
@@ -101,14 +152,14 @@ function GameCanvas() {
     const el = canvas.current; if (!el) return
     const context = el.getContext('2d'); if (!context) return
     let frame = 0, last = performance.now()
-    const loop = (now: number) => { const dt = Math.min(.025, (now - last) / 1000); last = now; const direction = Number(keys.current.right) - Number(keys.current.left); if (direction) game.current.paddleX = Math.max(0, Math.min(W - PW, game.current.paddleX + direction * PADDLE_SPEED * dt)); step(game.current, dt); paint(context, game.current); frame = requestAnimationFrame(loop) }; frame = requestAnimationFrame(loop)
+    const loop = (now: number) => { const dt = Math.min(.025, (now - last) / 1000); last = now; const direction = Number(keys.current.right) - Number(keys.current.left); if (direction) game.current.paddleX = Math.max(0, Math.min(W - game.current.paddleWidth, game.current.paddleX + direction * PADDLE_SPEED * dt)); step(game.current, dt); paint(context, game.current); frame = requestAnimationFrame(loop) }; frame = requestAnimationFrame(loop)
     const keyDown = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (e.code === 'ArrowLeft' || key === 'a') { e.preventDefault(); keys.current.left = true } else if (e.code === 'ArrowRight' || key === 'd') { e.preventDefault(); keys.current.right = true } else if (e.code === 'Space') { e.preventDefault(); if (!game.current.over && !game.current.won) game.current.running = true } else if (key === 'p' && !e.repeat) game.current.paused = !game.current.paused; else if (key === 'r' && !e.repeat) restart() }
     const keyUp = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (e.code === 'ArrowLeft' || key === 'a') keys.current.left = false; if (e.code === 'ArrowRight' || key === 'd') keys.current.right = false }
     const blur = () => { keys.current.left = false; keys.current.right = false }
     el.addEventListener('keydown', keyDown); el.addEventListener('keyup', keyUp); el.addEventListener('blur', blur); el.focus()
     return () => { cancelAnimationFrame(frame); el.removeEventListener('keydown', keyDown); el.removeEventListener('keyup', keyUp); el.removeEventListener('blur', blur) }
   }, [restart])
-  const move = (clientX: number) => { const el = canvas.current; if (!el) return; const r = el.getBoundingClientRect(); game.current.paddleX = Math.max(0, Math.min(W - PW, (clientX - r.left) * W / r.width - PW / 2)) }
+  const move = (clientX: number) => { const el = canvas.current; if (!el) return; const r = el.getBoundingClientRect(); game.current.paddleX = Math.max(0, Math.min(W - game.current.paddleWidth, (clientX - r.left) * W / r.width - game.current.paddleWidth / 2)) }
   return <canvas ref={canvas} className={css.canvas} width={W} height={H} tabIndex={0} aria-label="Many Brick Breaker game" onPointerDown={(e) => { e.currentTarget.focus(); pointer.current = true; move(e.clientX); game.current.running = true; e.currentTarget.setPointerCapture(e.pointerId) }} onPointerMove={(e) => { if (pointer.current || e.pointerType === 'mouse') move(e.clientX) }} onPointerUp={() => { pointer.current = false }} />
 }
 
