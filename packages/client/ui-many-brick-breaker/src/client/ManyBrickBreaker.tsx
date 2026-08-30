@@ -5,8 +5,9 @@ import css from './ManyBrickBreaker.module.css'
 import { GameShell } from './GameShell.tsx'
 import { LEVELS } from './levels.ts'
 import { completionSummary, type CompletionSummary } from './completion.ts'
+import { brickFromToken, hitBrick, levelComplete, moveBricks, type WebBrick } from './bricks.ts'
 
-type Brick = { x: number; y: number; alive: boolean; hard: boolean; points: number; color: string }
+type Brick = WebBrick
 type PowerUpType = 'expand' | 'slow' | 'life' | 'multiball'
 type PowerUp = { type: PowerUpType; x: number; y: number }
 type ExtraBall = { x: number; y: number; vx: number; vy: number }
@@ -18,11 +19,8 @@ const POWER_UP_STYLE: Record<PowerUpType, { label: string; color: string }> = { 
 function fresh(levelId = 1): Game {
   const bricks: Brick[] = [], level = LEVELS[levelId - 1] ?? LEVELS[0]
   for (let row = 0; row < 8; row++) for (let col = 0; col < 12; col++) {
-    const token = level?.rows[row]?.[col] ?? '.', hard = token === 'X'
-    if (token === '.') continue
-    const points = hard ? 0 : token === '3' ? 30 : token === '2' ? 20 : token === 'E' ? 40 : token === 'M' ? 35 : token === 'H' ? 45 : 10
-    const color = hard ? '#64748b' : token === 'E' ? '#f97316' : token === 'M' ? '#22d3ee' : token === 'H' ? '#a78bfa' : token === '3' ? '#ef4444' : token === '2' ? '#f59e0b' : '#32c57a'
-    bricks.push({ x: 64 + col * 70, y: 70 + row * 32, alive: true, hard, points, color })
+    const token = level?.rows[row]?.[col] ?? '.', brick = brickFromToken(token, row, col)
+    if (brick) bricks.push(brick)
   }
   return { paddleX: (W - BASE_PW) / 2, paddleWidth: BASE_PW, ballX: W / 2, ballY: BY - R, vx: 220, vy: -290, running: false, paused: false, score: 0, lives: 3, won: false, over: false, bricks, powerUps: [], extraBalls: [], expandTime: 0 }
 }
@@ -30,7 +28,7 @@ function fresh(levelId = 1): Game {
 function resetBall(g: Game) { g.running = false; g.ballX = g.paddleX + g.paddleWidth / 2; g.ballY = BY - R; g.vx = 220; g.vy = -290 }
 
 function spawnPowerUp(g: Game, brick: Brick) {
-  if (Math.random() >= DROP_CHANCE) return
+  if (brick.kind === 'metal' || Math.random() >= DROP_CHANCE) return
   const roll = Math.random() * 74
   const type: PowerUpType = roll < 28 ? 'expand' : roll < 52 ? 'slow' : roll < 60 ? 'life' : 'multiball'
   g.powerUps.push({ type, x: brick.x + 29, y: brick.y + 11 })
@@ -60,7 +58,7 @@ function stepExtraBall(g: Game, ball: ExtraBall, dt: number): boolean {
     const left = ball.x + R - b.x, right = b.x + 58 - (ball.x - R), top = ball.y + R - b.y, bottom = b.y + 22 - (ball.y - R)
     if (Math.min(left, right) < Math.min(top, bottom)) { if (left < right) { ball.x = b.x - R; ball.vx = -Math.abs(ball.vx) } else { ball.x = b.x + 58 + R; ball.vx = Math.abs(ball.vx) } }
     else if (top < bottom) { ball.y = b.y - R; ball.vy = -Math.abs(ball.vy) } else { ball.y = b.y + 22 + R; ball.vy = Math.abs(ball.vy) }
-    if (!b.hard) { b.alive = false; g.score += b.points; spawnPowerUp(g, b) }
+    const result = hitBrick(g.bricks, b.id); g.score += result.score; for (const dropId of result.dropIds) { const destroyed = g.bricks.find(item => item.id === dropId); if (destroyed) spawnPowerUp(g, destroyed) }
     break
   }
   return true
@@ -68,6 +66,7 @@ function stepExtraBall(g: Game, ball: ExtraBall, dt: number): boolean {
 
 function step(g: Game, dt: number) {
   if (g.paused || g.won || g.over) return
+  moveBricks(g.bricks, dt)
   if (g.expandTime > 0) { g.expandTime -= dt; if (g.expandTime <= 0) { g.paddleWidth = BASE_PW; g.paddleX = Math.min(g.paddleX, W - BASE_PW) } }
   for (const item of g.powerUps) item.y += POWER_UP_SPEED * dt
   g.powerUps = g.powerUps.filter((item) => {
@@ -98,10 +97,10 @@ function step(g: Game, dt: number) {
       else { g.ballX = b.x + 58 + R; g.vx = Math.abs(g.vx) }
     } else if (overlapTop < overlapBottom) { g.ballY = b.y - R; g.vy = -Math.abs(g.vy) }
     else { g.ballY = b.y + 22 + R; g.vy = Math.abs(g.vy) }
-    if (!b.hard) { b.alive = false; g.score += b.points; spawnPowerUp(g, b) }
+    const result = hitBrick(g.bricks, b.id); g.score += result.score; for (const dropId of result.dropIds) { const destroyed = g.bricks.find(item => item.id === dropId); if (destroyed) spawnPowerUp(g, destroyed) }
     break
   }
-  if (!g.bricks.some(b => b.alive && !b.hard)) { g.won = true; g.running = false }
+  if (levelComplete(g.bricks)) { g.won = true; g.running = false }
 }
 
 function rounded(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radius: number) {
@@ -127,12 +126,12 @@ function paint(c: CanvasRenderingContext2D, g: Game) {
   c.fillStyle = '#ff6b91'; c.font = '20px system-ui'; c.fillText('♥'.repeat(g.lives) + '♡'.repeat(3 - g.lives), W - 176, 57)
 
   for (const b of g.bricks) if (b.alive) {
-    c.save(); c.shadowBlur = b.hard ? 5 : 12; c.shadowColor = b.hard ? '#93a4c3' : b.color
+    c.save(); c.shadowBlur = b.kind === 'metal' ? 5 : 12; c.shadowColor = b.kind === 'metal' ? '#93a4c3' : b.kind === 'explosive' ? '#f97316' : b.kind === 'moving' ? '#22d3ee' : '#a78bfa'
     const brickGrad = c.createLinearGradient(b.x, b.y, b.x, b.y + 22)
-    brickGrad.addColorStop(0, b.hard ? '#a5b4cc' : b.color); brickGrad.addColorStop(1, b.hard ? '#52627d' : (b.points === 10 ? '#c73578' : '#168f8a'))
+    brickGrad.addColorStop(0, b.kind === 'metal' ? '#a5b4cc' : b.kind === 'explosive' ? '#fb923c' : b.kind === 'moving' ? '#67e8f9' : b.kind === 'hidden' && !b.revealed ? '#1e293b' : b.hp === 3 ? '#ef4444' : b.hp === 2 ? '#f59e0b' : '#32c57a'); brickGrad.addColorStop(1, b.kind === 'metal' ? '#52627d' : '#164e63')
     c.fillStyle = brickGrad; rounded(c, b.x, b.y, 58, 22, 6); c.fill()
     c.strokeStyle = 'rgba(255,255,255,.28)'; c.lineWidth = 1; rounded(c, b.x + .5, b.y + .5, 57, 21, 5.5); c.stroke()
-    c.fillStyle = 'rgba(255,255,255,.25)'; rounded(c, b.x + 7, b.y + 4, 26, 3, 2); c.fill(); c.restore()
+    c.fillStyle = '#fff'; c.font = '800 12px system-ui'; c.textAlign = 'center'; c.fillText(b.kind === 'metal' ? '#' : b.kind === 'explosive' ? '!' : b.kind === 'moving' ? '↔' : b.kind === 'hidden' && !b.revealed ? '?' : String(b.hp), b.x + 29, b.y + 16); c.textAlign = 'start'; c.restore()
   }
 
   c.save(); c.shadowColor = '#55c7ff'; c.shadowBlur = 20
