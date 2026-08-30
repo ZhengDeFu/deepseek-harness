@@ -6,12 +6,13 @@ import { GameShell } from './GameShell.tsx'
 import { LEVELS } from './levels.ts'
 import { completionSummary, type CompletionSummary } from './completion.ts'
 import { brickFromToken, hitBrick, levelComplete, moveBricks, type WebBrick } from './bricks.ts'
+import { beginSubstep, freshCombo, paddleReset, scoreBrick, type ComboState } from './combo.ts'
 
 type Brick = WebBrick
 type PowerUpType = 'expand' | 'slow' | 'life' | 'multiball'
 type PowerUp = { type: PowerUpType; x: number; y: number }
 type ExtraBall = { x: number; y: number; vx: number; vy: number }
-type Game = { paddleX: number; paddleWidth: number; ballX: number; ballY: number; vx: number; vy: number; running: boolean; paused: boolean; score: number; lives: number; won: boolean; over: boolean; bricks: Brick[]; powerUps: PowerUp[]; extraBalls: ExtraBall[]; expandTime: number }
+type Game = { paddleX: number; paddleWidth: number; ballX: number; ballY: number; vx: number; vy: number; running: boolean; paused: boolean; score: number; lives: number; won: boolean; over: boolean; bricks: Brick[]; powerUps: PowerUp[]; extraBalls: ExtraBall[]; expandTime: number; combo: ComboState }
 const W = 960, H = 600, BASE_PW = 170, EXPANDED_PW = 245, PH = 18, BY = 550, R = 8
 const PADDLE_SPEED = 430, DROP_CHANCE = .25, POWER_UP_SPEED = 120, EFFECT_SECONDS = 15
 const POWER_UP_STYLE: Record<PowerUpType, { label: string; color: string }> = { expand: { label: 'E', color: '#38bdf8' }, slow: { label: 'S', color: '#a78bfa' }, life: { label: '♥', color: '#fb7185' }, multiball: { label: '×3', color: '#fbbf24' } }
@@ -22,7 +23,7 @@ function fresh(levelId = 1): Game {
     const token = level?.rows[row]?.[col] ?? '.', brick = brickFromToken(token, row, col)
     if (brick) bricks.push(brick)
   }
-  return { paddleX: (W - BASE_PW) / 2, paddleWidth: BASE_PW, ballX: W / 2, ballY: BY - R, vx: 220, vy: -290, running: false, paused: false, score: 0, lives: 3, won: false, over: false, bricks, powerUps: [], extraBalls: [], expandTime: 0 }
+  return { paddleX: (W - BASE_PW) / 2, paddleWidth: BASE_PW, ballX: W / 2, ballY: BY - R, vx: 220, vy: -290, running: false, paused: false, score: 0, lives: 3, won: false, over: false, bricks, powerUps: [], extraBalls: [], expandTime: 0, combo: freshCombo() }
 }
 
 function resetBall(g: Game) { g.running = false; g.ballX = g.paddleX + g.paddleWidth / 2; g.ballY = BY - R; g.vx = 220; g.vy = -290 }
@@ -58,7 +59,7 @@ function stepExtraBall(g: Game, ball: ExtraBall, dt: number): boolean {
     const left = ball.x + R - b.x, right = b.x + 58 - (ball.x - R), top = ball.y + R - b.y, bottom = b.y + 22 - (ball.y - R)
     if (Math.min(left, right) < Math.min(top, bottom)) { if (left < right) { ball.x = b.x - R; ball.vx = -Math.abs(ball.vx) } else { ball.x = b.x + 58 + R; ball.vx = Math.abs(ball.vx) } }
     else if (top < bottom) { ball.y = b.y - R; ball.vy = -Math.abs(ball.vy) } else { ball.y = b.y + 22 + R; ball.vy = Math.abs(ball.vy) }
-    const result = hitBrick(g.bricks, b.id); g.score += result.score; for (const dropId of result.dropIds) { const destroyed = g.bricks.find(item => item.id === dropId); if (destroyed) spawnPowerUp(g, destroyed) }
+    const result = hitBrick(g.bricks, b.id); for (const destroyedId of result.destroyed) { const destroyed = g.bricks.find(item => item.id === destroyedId); if (destroyed) scoreBrick(g.combo, destroyedId, destroyed.score) } g.score = g.combo.score; for (const dropId of result.dropIds) { const destroyed = g.bricks.find(item => item.id === dropId); if (destroyed) spawnPowerUp(g, destroyed) }
     break
   }
   return true
@@ -67,6 +68,7 @@ function stepExtraBall(g: Game, ball: ExtraBall, dt: number): boolean {
 function step(g: Game, dt: number) {
   if (g.paused || g.won || g.over) return
   moveBricks(g.bricks, dt)
+  beginSubstep(g.combo)
   if (g.expandTime > 0) { g.expandTime -= dt; if (g.expandTime <= 0) { g.paddleWidth = BASE_PW; g.paddleX = Math.min(g.paddleX, W - BASE_PW) } }
   for (const item of g.powerUps) item.y += POWER_UP_SPEED * dt
   g.powerUps = g.powerUps.filter((item) => {
@@ -84,6 +86,7 @@ function step(g: Game, dt: number) {
     g.ballY = BY - R
     const offset = Math.max(-1, Math.min(1, (g.ballX - (g.paddleX + g.paddleWidth / 2)) / (g.paddleWidth / 2)))
     const speed = Math.max(340, Math.hypot(g.vx, g.vy))
+    paddleReset(g.combo)
     const angle = offset * Math.PI * .36
     g.vx = speed * Math.sin(angle); g.vy = -speed * Math.cos(angle)
   }
@@ -97,7 +100,7 @@ function step(g: Game, dt: number) {
       else { g.ballX = b.x + 58 + R; g.vx = Math.abs(g.vx) }
     } else if (overlapTop < overlapBottom) { g.ballY = b.y - R; g.vy = -Math.abs(g.vy) }
     else { g.ballY = b.y + 22 + R; g.vy = Math.abs(g.vy) }
-    const result = hitBrick(g.bricks, b.id); g.score += result.score; for (const dropId of result.dropIds) { const destroyed = g.bricks.find(item => item.id === dropId); if (destroyed) spawnPowerUp(g, destroyed) }
+    const result = hitBrick(g.bricks, b.id); for (const destroyedId of result.destroyed) { const destroyed = g.bricks.find(item => item.id === destroyedId); if (destroyed) scoreBrick(g.combo, destroyedId, destroyed.score) } g.score = g.combo.score; for (const dropId of result.dropIds) { const destroyed = g.bricks.find(item => item.id === dropId); if (destroyed) spawnPowerUp(g, destroyed) }
     break
   }
   if (levelComplete(g.bricks)) { g.won = true; g.running = false }
@@ -122,7 +125,7 @@ function paint(c: CanvasRenderingContext2D, g: Game) {
   c.fillStyle = 'rgba(8,15,32,.72)'; rounded(c, 20, 16, 174, 48, 14); c.fill()
   rounded(c, W - 194, 16, 174, 48, 14); c.fill()
   c.fillStyle = '#8ea1c7'; c.font = '600 11px system-ui'; c.letterSpacing = '2px'; c.fillText('SCORE', 38, 36); c.fillText('LIVES', W - 176, 36)
-  c.fillStyle = '#f8fafc'; c.font = '800 22px system-ui'; c.fillText(String(g.score).padStart(4, '0'), 38, 57)
+  c.fillStyle = '#f8fafc'; c.font = '800 22px system-ui'; c.fillText(String(g.score).padStart(4, '0'), 38, 57); if (g.combo.combo > 1) { c.fillStyle = '#fbbf24'; c.font = '800 18px system-ui'; c.fillText('COMBO ×' + g.combo.combo, W / 2 - 55, 48) }
   c.fillStyle = '#ff6b91'; c.font = '20px system-ui'; c.fillText('♥'.repeat(g.lives) + '♡'.repeat(3 - g.lives), W - 176, 57)
 
   for (const b of g.bricks) if (b.alive) {
@@ -157,7 +160,7 @@ function GameCanvas({ level, onComplete }: { level: number; onComplete: (summary
     const el = canvas.current; if (!el) return
     const context = el.getContext('2d'); if (!context) return
     let frame = 0, last = performance.now()
-    const loop = (now: number) => { const dt = Math.min(.025, (now - last) / 1000); last = now; const direction = Number(keys.current.right) - Number(keys.current.left); if (direction) game.current.paddleX = Math.max(0, Math.min(W - game.current.paddleWidth, game.current.paddleX + direction * PADDLE_SPEED * dt)); step(game.current, dt); paint(context, game.current); if (game.current.won && !completed.current) { completed.current = true; const definition = LEVELS[level - 1]; if (definition) onComplete(completionSummary(definition, game.current.score, game.current.lives, (now - started.current) / 1000)) } frame = requestAnimationFrame(loop) }; frame = requestAnimationFrame(loop)
+    const loop = (now: number) => { const dt = Math.min(.025, (now - last) / 1000); last = now; const direction = Number(keys.current.right) - Number(keys.current.left); if (direction) game.current.paddleX = Math.max(0, Math.min(W - game.current.paddleWidth, game.current.paddleX + direction * PADDLE_SPEED * dt)); step(game.current, dt); paint(context, game.current); if (game.current.won && !completed.current) { completed.current = true; const definition = LEVELS[level - 1]; if (definition) onComplete(completionSummary(definition, game.current.score, game.current.lives, (now - started.current) / 1000, game.current.combo.maxCombo)) } frame = requestAnimationFrame(loop) }; frame = requestAnimationFrame(loop)
     const keyDown = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (e.code === 'ArrowLeft' || key === 'a') { e.preventDefault(); keys.current.left = true } else if (e.code === 'ArrowRight' || key === 'd') { e.preventDefault(); keys.current.right = true } else if (e.code === 'Space') { e.preventDefault(); if (!game.current.over && !game.current.won) game.current.running = true } else if (key === 'p' && !e.repeat) game.current.paused = !game.current.paused; else if (key === 'r' && !e.repeat) restart() }
     const keyUp = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (e.code === 'ArrowLeft' || key === 'a') keys.current.left = false; if (e.code === 'ArrowRight' || key === 'd') keys.current.right = false }
     const blur = () => { keys.current.left = false; keys.current.right = false }
