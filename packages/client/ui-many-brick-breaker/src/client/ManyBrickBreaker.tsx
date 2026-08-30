@@ -9,6 +9,7 @@ import { brickFromToken, hitBrick, levelComplete, moveBricks, type WebBrick } fr
 import { beginSubstep, freshCombo, paddleReset, scoreBrick, type ComboState } from './combo.ts'
 import { difficultyProfile, type Settings } from './settings.ts'
 import { acceptsMoveKey, runtimePreferences } from './runtime-preferences.ts'
+import { browserAudioPort, GameAudio } from './audio.ts'
 import { activeRewards, applyReward, consumeShield, fireLaser, freshRewards, isCatch, isFireball, isPiercing, type AdvancedReward, type RewardState } from './advanced-rewards.ts'
 
 type Brick = WebBrick
@@ -162,14 +163,15 @@ function paint(c: CanvasRenderingContext2D, g: Game, highContrast = false, reduc
 }
 
 function GameCanvas({ level, onComplete, settings }: { level: number; onComplete: (summary: CompletionSummary) => void; settings: Settings }) {
-  const prefs = runtimePreferences(settings), canvas = useRef<HTMLCanvasElement>(null), game = useRef(fresh(level, settings)), completed = useRef(false), started = useRef(performance.now()), pointer = useRef(false), keys = useRef({ left: false, right: false })
+  const prefs = runtimePreferences(settings), audio = useRef<GameAudio | null>(null), canvas = useRef<HTMLCanvasElement>(null), game = useRef(fresh(level, settings)), completed = useRef(false), started = useRef(performance.now()), pointer = useRef(false), keys = useRef({ left: false, right: false })
   const restart = useCallback(() => { game.current = fresh() }, [])
+  useEffect(() => { try { audio.current = new GameAudio(browserAudioPort(), settings) } catch { audio.current = null } return () => { audio.current?.dispose(); audio.current = null } }, [settings])
   useEffect(() => {
     const el = canvas.current; if (!el) return
     const context = el.getContext('2d'); if (!context) return
     let frame = 0, last = performance.now()
     const loop = (now: number) => { const dt = Math.min(.025, (now - last) / 1000); last = now; const direction = Number(keys.current.right) - Number(keys.current.left); if (direction) game.current.paddleX = Math.max(0, Math.min(W - game.current.paddleWidth, game.current.paddleX + direction * PADDLE_SPEED * dt)); step(game.current, dt); paint(context, game.current, prefs.highContrast, prefs.reducedMotion); if (game.current.won && !completed.current) { completed.current = true; const definition = LEVELS[level - 1]; if (definition) onComplete(completionSummary(definition, game.current.score, game.current.lives, (now - started.current) / 1000, game.current.combo.maxCombo)) } frame = requestAnimationFrame(loop) }; frame = requestAnimationFrame(loop)
-    const keyDown = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (acceptsMoveKey(e.code === 'ArrowLeft' ? 'ArrowLeft' : key, prefs) && (e.code === 'ArrowLeft' || key === 'a')) { e.preventDefault(); keys.current.left = true } else if (acceptsMoveKey(e.code === 'ArrowRight' ? 'ArrowRight' : key, prefs) && (e.code === 'ArrowRight' || key === 'd')) { e.preventDefault(); keys.current.right = true } else if (e.code === 'Space') { e.preventDefault(); if (!game.current.over && !game.current.won) game.current.running = true } else if (key === 'p' && !e.repeat) game.current.paused = !game.current.paused; else if (key === 'r' && !e.repeat) restart(); else if (key === 'l' && !e.repeat && fireLaser(game.current.rewards)) game.current.laserShots.push({ x: game.current.paddleX + game.current.paddleWidth / 2, y: BY }) }
+    const keyDown = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (acceptsMoveKey(e.code === 'ArrowLeft' ? 'ArrowLeft' : key, prefs) && (e.code === 'ArrowLeft' || key === 'a')) { e.preventDefault(); keys.current.left = true } else if (acceptsMoveKey(e.code === 'ArrowRight' ? 'ArrowRight' : key, prefs) && (e.code === 'ArrowRight' || key === 'd')) { e.preventDefault(); keys.current.right = true } else if (e.code === 'Space') { e.preventDefault(); void audio.current?.unlock(); audio.current?.play('launch'); if (!game.current.over && !game.current.won) game.current.running = true } else if (key === 'p' && !e.repeat) game.current.paused = !game.current.paused; else if (key === 'r' && !e.repeat) restart(); else if (key === 'l' && !e.repeat && fireLaser(game.current.rewards)) game.current.laserShots.push({ x: game.current.paddleX + game.current.paddleWidth / 2, y: BY }) }
     const keyUp = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (e.code === 'ArrowLeft' || key === 'a') keys.current.left = false; if (e.code === 'ArrowRight' || key === 'd') keys.current.right = false }
     const blur = () => { keys.current.left = false; keys.current.right = false }
     const visibility = () => { if (prefs.pauseWhenHidden && document.hidden) game.current.paused = true }
@@ -177,7 +179,7 @@ function GameCanvas({ level, onComplete, settings }: { level: number; onComplete
     return () => { cancelAnimationFrame(frame); el.removeEventListener('keydown', keyDown); el.removeEventListener('keyup', keyUp); el.removeEventListener('blur', blur); document.removeEventListener('visibilitychange', visibility) }
   }, [level, onComplete, prefs, restart])
   const move = (clientX: number) => { const el = canvas.current; if (!el) return; const r = el.getBoundingClientRect(); game.current.paddleX = Math.max(0, Math.min(W - game.current.paddleWidth, (clientX - r.left) * W / r.width - game.current.paddleWidth / 2)) }
-  return <canvas ref={canvas} className={css.canvas + (prefs.highContrast ? ' ' + css.highContrast : '')} width={W} height={H} tabIndex={0} aria-label="Many Brick Breaker game" onPointerDown={(e) => { e.currentTarget.focus(); pointer.current = true; move(e.clientX); game.current.running = true; e.currentTarget.setPointerCapture(e.pointerId) }} onPointerMove={prefs.pointer ? (e) => { if (pointer.current || e.pointerType === 'mouse') move(e.clientX) } : undefined} onPointerUp={() => { pointer.current = false }} />
+  return <canvas ref={canvas} className={css.canvas + (prefs.highContrast ? ' ' + css.highContrast : '')} width={W} height={H} tabIndex={0} aria-label="Many Brick Breaker game" onPointerDown={(e) => { e.currentTarget.focus(); pointer.current = true; move(e.clientX); void audio.current?.unlock(); audio.current?.play('launch'); game.current.running = true; e.currentTarget.setPointerCapture(e.pointerId) }} onPointerMove={prefs.pointer ? (e) => { if (pointer.current || e.pointerType === 'mouse') move(e.clientX) } : undefined} onPointerUp={() => { pointer.current = false }} />
 }
 
 const SIZE_KEY = 'dsh.many-brick-breaker.window-size'

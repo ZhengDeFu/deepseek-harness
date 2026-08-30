@@ -1,0 +1,8 @@
+/* oxlint-disable @stylistic/max-len -- compact injectable audio adapter. */
+import type { Settings } from './settings.ts'
+export type SoundEvent = 'launch' | 'paddle' | 'brick' | 'metal' | 'powerup' | 'life-lost' | 'win' | 'game-over'
+export type AudioPort = { resume: () => Promise<void>; tone: (frequency: number, seconds: number, gain: number) => void; close: () => void }
+const tones: Record<SoundEvent, [number, number]> = { launch:[440,.06], paddle:[280,.04], brick:[620,.035], metal:[130,.06], powerup:[880,.12], 'life-lost':[170,.2], win:[1040,.25], 'game-over':[90,.35] }
+export function soundGain(settings: Settings): number { return settings.mute ? 0 : Math.max(0,Math.min(1,settings.sfxVolume/100)) }
+export class GameAudio { constructor(private readonly port: AudioPort, private settings: Settings) {} update(value: Settings): void { this.settings=value } async unlock(): Promise<void> { if (!this.settings.mute) await this.port.resume() } play(event: SoundEvent): void { const gain=soundGain(this.settings); if (!gain) return; const [frequency,seconds]=tones[event]; this.port.tone(frequency,seconds,gain) } dispose(): void { this.port.close() } }
+export function browserAudioPort(): AudioPort { const AudioContextClass = window.AudioContext; const context = new AudioContextClass(); return { resume: () => context.resume(), tone: (frequency,seconds,gain) => { const oscillator=context.createOscillator(), volume=context.createGain(); oscillator.frequency.value=frequency; volume.gain.value=gain*.12; oscillator.connect(volume); volume.connect(context.destination); oscillator.start(); oscillator.stop(context.currentTime+seconds) }, close: () => { void context.close() } } }
