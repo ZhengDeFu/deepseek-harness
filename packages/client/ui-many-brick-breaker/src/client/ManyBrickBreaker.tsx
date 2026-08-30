@@ -9,7 +9,7 @@ type PowerUp = { type: PowerUpType; x: number; y: number }
 type ExtraBall = { x: number; y: number; vx: number; vy: number }
 type Game = { paddleX: number; paddleWidth: number; ballX: number; ballY: number; vx: number; vy: number; running: boolean; paused: boolean; score: number; lives: number; won: boolean; over: boolean; bricks: Brick[]; powerUps: PowerUp[]; extraBalls: ExtraBall[]; expandTime: number }
 const W = 960, H = 600, BASE_PW = 170, EXPANDED_PW = 245, PH = 18, BY = 550, R = 8
-const PADDLE_SPEED = 430, DROP_CHANCE = .14, POWER_UP_SPEED = 120, EFFECT_SECONDS = 15
+const PADDLE_SPEED = 430, DROP_CHANCE = .25, POWER_UP_SPEED = 120, EFFECT_SECONDS = 15
 const POWER_UP_STYLE: Record<PowerUpType, { label: string; color: string }> = { expand: { label: 'E', color: '#38bdf8' }, slow: { label: 'S', color: '#a78bfa' }, life: { label: '♥', color: '#fb7185' }, multiball: { label: '×3', color: '#fbbf24' } }
 
 function fresh(): Game {
