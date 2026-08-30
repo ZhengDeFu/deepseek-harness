@@ -39,6 +39,7 @@ describe('ManyBrickBreaker client plugin', () => {
     expect(ui.queryByRole('dialog')).toBeNull()
     fireEvent.click(ui.getByRole('button', { name: 'Open Many Brick Breaker' }))
     expect(ui.getByRole('dialog', { name: 'Many Brick Breaker' })).toBeTruthy()
+    fireEvent.click(ui.getByRole('button', { name: 'Play' }))
     expect(ui.getByLabelText('Many Brick Breaker game').getAttribute('tabindex')).toBe('0')
     fireEvent.click(ui.getByRole('button', { name: 'Close Many Brick Breaker' }))
     expect(ui.queryByRole('dialog')).toBeNull()

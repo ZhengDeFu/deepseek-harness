@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SidebarFooterActionOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import css from './ManyBrickBreaker.module.css'
+import { GameShell } from './GameShell.tsx'
+import { LEVELS } from './levels.ts'
 
 type Brick = { x: number; y: number; alive: boolean; hard: boolean; points: number; color: string }
 type PowerUpType = 'expand' | 'slow' | 'life' | 'multiball'
@@ -12,11 +14,14 @@ const W = 960, H = 600, BASE_PW = 170, EXPANDED_PW = 245, PH = 18, BY = 550, R =
 const PADDLE_SPEED = 430, DROP_CHANCE = .25, POWER_UP_SPEED = 120, EFFECT_SECONDS = 15
 const POWER_UP_STYLE: Record<PowerUpType, { label: string; color: string }> = { expand: { label: 'E', color: '#38bdf8' }, slow: { label: 'S', color: '#a78bfa' }, life: { label: '♥', color: '#fb7185' }, multiball: { label: '×3', color: '#fbbf24' } }
 
-function fresh(): Game {
-  const bricks: Brick[] = []
-  for (let row = 0; row < 8; row++) for (let col = 0; col < 14; col++) {
-    const hard = row === 0 && col % 3 === 0
-    bricks.push({ x: 32 + col * 64, y: 62 + row * 30, alive: true, hard, points: hard ? 0 : row < 3 ? 10 : 5, color: hard ? '#667085' : row < 3 ? '#ef5b5b' : '#32c57a' })
+function fresh(levelId = 1): Game {
+  const bricks: Brick[] = [], level = LEVELS[levelId - 1] ?? LEVELS[0]
+  for (let row = 0; row < 8; row++) for (let col = 0; col < 12; col++) {
+    const token = level?.rows[row]?.[col] ?? '.', hard = token === 'X'
+    if (token === '.') continue
+    const points = hard ? 0 : token === '3' ? 30 : token === '2' ? 20 : token === 'E' ? 40 : token === 'M' ? 35 : token === 'H' ? 45 : 10
+    const color = hard ? '#64748b' : token === 'E' ? '#f97316' : token === 'M' ? '#22d3ee' : token === 'H' ? '#a78bfa' : token === '3' ? '#ef4444' : token === '2' ? '#f59e0b' : '#32c57a'
+    bricks.push({ x: 64 + col * 70, y: 70 + row * 32, alive: true, hard, points, color })
   }
   return { paddleX: (W - BASE_PW) / 2, paddleWidth: BASE_PW, ballX: W / 2, ballY: BY - R, vx: 220, vy: -290, running: false, paused: false, score: 0, lives: 3, won: false, over: false, bricks, powerUps: [], extraBalls: [], expandTime: 0 }
 }
@@ -145,8 +150,8 @@ function paint(c: CanvasRenderingContext2D, g: Game) {
   }
 }
 
-function GameCanvas() {
-  const canvas = useRef<HTMLCanvasElement>(null), game = useRef(fresh()), pointer = useRef(false), keys = useRef({ left: false, right: false })
+function GameCanvas({ level }: { level: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null), game = useRef(fresh(level)), pointer = useRef(false), keys = useRef({ left: false, right: false })
   const restart = useCallback(() => { game.current = fresh() }, [])
   useEffect(() => {
     const el = canvas.current; if (!el) return
@@ -226,5 +231,5 @@ export function ManyBrickBreakerAction({ wide }: SidebarFooterActionOwnerProps) 
   }
   const style = maximized ? undefined : { width: size.width, height: size.height, left: position.x, top: position.y }
   const handles: ResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
-  return <><button type="button" className={css.trigger} aria-label="Open Many Brick Breaker" title="Many Brick Breaker" onClick={() =>{  setOpen(true) }}><span aria-hidden="true">▦</span>{wide && <span>Brick Breaker</span>}</button>{open && <div className={css.windowLayer}><section role="dialog" aria-label="Many Brick Breaker" ref={modal} className={maximized ? `${css.modal} ${css.maximized}` : css.modal} style={style}><header onPointerDown={beginDrag}><div><strong>Many Brick Breaker</strong><small>Hold ←/→ or A/D to move · Space: launch · P: pause · R: restart</small></div><nav className={css.windowControls}><button type="button" onClick={() =>{  setMaximized(value => !value) }} aria-label={maximized ? 'Restore game window' : 'Maximize game window'} title={maximized ? 'Restore' : 'Maximize'}>{maximized ? '❐' : '□'}</button><button type="button" className={css.close} onClick={() =>{  setOpen(false) }} aria-label="Close Many Brick Breaker">×</button></nav></header><div className={css.gameArea}><GameCanvas /></div>{!maximized && handles.map(edge => <span key={edge} className={`${css.resizeHandle} ${css[edge]}`} onPointerDown={(event) =>{  beginResize(edge, event) }} aria-hidden="true" />)}</section></div>}</>
+  return <><button type="button" className={css.trigger} aria-label="Open Many Brick Breaker" title="Many Brick Breaker" onClick={() =>{  setOpen(true) }}><span aria-hidden="true">▦</span>{wide && <span>Brick Breaker</span>}</button>{open && <div className={css.windowLayer}><section role="dialog" aria-label="Many Brick Breaker" ref={modal} className={maximized ? `${css.modal} ${css.maximized}` : css.modal} style={style}><header onPointerDown={beginDrag}><div><strong>Many Brick Breaker</strong><small>Hold ←/→ or A/D to move · Space: launch · P: pause · R: restart</small></div><nav className={css.windowControls}><button type="button" onClick={() =>{  setMaximized(value => !value) }} aria-label={maximized ? 'Restore game window' : 'Maximize game window'} title={maximized ? 'Restore' : 'Maximize'}>{maximized ? '❐' : '□'}</button><button type="button" className={css.close} onClick={() =>{  setOpen(false) }} aria-label="Close Many Brick Breaker">×</button></nav></header><div className={css.gameArea}><GameShell renderGame={level => <GameCanvas key={level} level={level} />} /></div>{!maximized && handles.map(edge => <span key={edge} className={`${css.resizeHandle} ${css[edge]}`} onPointerDown={(event) =>{  beginResize(edge, event) }} aria-hidden="true" />)}</section></div>}</>
 }
