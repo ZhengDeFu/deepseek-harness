@@ -7,6 +7,7 @@ import { LEVELS } from './levels.ts'
 import { completionSummary, type CompletionSummary } from './completion.ts'
 import { brickFromToken, hitBrick, levelComplete, moveBricks, type WebBrick } from './bricks.ts'
 import { beginSubstep, freshCombo, paddleReset, scoreBrick, type ComboState } from './combo.ts'
+import { difficultyProfile, type Settings } from './settings.ts'
 
 type Brick = WebBrick
 type PowerUpType = 'expand' | 'slow' | 'life' | 'multiball'
@@ -17,13 +18,13 @@ const W = 960, H = 600, BASE_PW = 170, EXPANDED_PW = 245, PH = 18, BY = 550, R =
 const PADDLE_SPEED = 430, DROP_CHANCE = .25, POWER_UP_SPEED = 120, EFFECT_SECONDS = 15
 const POWER_UP_STYLE: Record<PowerUpType, { label: string; color: string }> = { expand: { label: 'E', color: '#38bdf8' }, slow: { label: 'S', color: '#a78bfa' }, life: { label: '♥', color: '#fb7185' }, multiball: { label: '×3', color: '#fbbf24' } }
 
-function fresh(levelId = 1): Game {
-  const bricks: Brick[] = [], level = LEVELS[levelId - 1] ?? LEVELS[0]
+function fresh(levelId = 1, settings?: Settings): Game {
+  const profile = difficultyProfile(settings?.selectedDifficulty ?? 'normal'), bricks: Brick[] = [], level = LEVELS[levelId - 1] ?? LEVELS[0]
   for (let row = 0; row < 8; row++) for (let col = 0; col < 12; col++) {
     const token = level?.rows[row]?.[col] ?? '.', brick = brickFromToken(token, row, col)
     if (brick) bricks.push(brick)
   }
-  return { paddleX: (W - BASE_PW) / 2, paddleWidth: BASE_PW, ballX: W / 2, ballY: BY - R, vx: 220, vy: -290, running: false, paused: false, score: 0, lives: 3, won: false, over: false, bricks, powerUps: [], extraBalls: [], expandTime: 0, combo: freshCombo() }
+  return { paddleX: (W - profile.paddleWidth) / 2, paddleWidth: profile.paddleWidth, ballX: W / 2, ballY: BY - R, vx: 220, vy: -290, running: false, paused: false, score: 0, lives: profile.lives, won: false, over: false, bricks, powerUps: [], extraBalls: [], expandTime: 0, combo: freshCombo() }
 }
 
 function resetBall(g: Game) { g.running = false; g.ballX = g.paddleX + g.paddleWidth / 2; g.ballY = BY - R; g.vx = 220; g.vy = -290 }
@@ -153,8 +154,8 @@ function paint(c: CanvasRenderingContext2D, g: Game) {
   }
 }
 
-function GameCanvas({ level, onComplete }: { level: number; onComplete: (summary: CompletionSummary) => void }) {
-  const canvas = useRef<HTMLCanvasElement>(null), game = useRef(fresh(level)), completed = useRef(false), started = useRef(performance.now()), pointer = useRef(false), keys = useRef({ left: false, right: false })
+function GameCanvas({ level, onComplete, settings }: { level: number; onComplete: (summary: CompletionSummary) => void; settings: Settings }) {
+  const canvas = useRef<HTMLCanvasElement>(null), game = useRef(fresh(level, settings)), completed = useRef(false), started = useRef(performance.now()), pointer = useRef(false), keys = useRef({ left: false, right: false })
   const restart = useCallback(() => { game.current = fresh() }, [])
   useEffect(() => {
     const el = canvas.current; if (!el) return
@@ -234,5 +235,5 @@ export function ManyBrickBreakerAction({ wide }: SidebarFooterActionOwnerProps) 
   }
   const style = maximized ? undefined : { width: size.width, height: size.height, left: position.x, top: position.y }
   const handles: ResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
-  return <><button type="button" className={css.trigger} aria-label="Open Many Brick Breaker" title="Many Brick Breaker" onClick={() =>{  setOpen(true) }}><span aria-hidden="true">▦</span>{wide && <span>Brick Breaker</span>}</button>{open && <div className={css.windowLayer}><section role="dialog" aria-label="Many Brick Breaker" ref={modal} className={maximized ? `${css.modal} ${css.maximized}` : css.modal} style={style}><header onPointerDown={beginDrag}><div><strong>Many Brick Breaker</strong><small>Hold ←/→ or A/D to move · Space: launch · P: pause · R: restart</small></div><nav className={css.windowControls}><button type="button" onClick={() =>{  setMaximized(value => !value) }} aria-label={maximized ? 'Restore game window' : 'Maximize game window'} title={maximized ? 'Restore' : 'Maximize'}>{maximized ? '❐' : '□'}</button><button type="button" className={css.close} onClick={() =>{  setOpen(false) }} aria-label="Close Many Brick Breaker">×</button></nav></header><div className={css.gameArea}><GameShell renderGame={(level, onComplete) => <GameCanvas key={level} level={level} onComplete={onComplete} />} /></div>{!maximized && handles.map(edge => <span key={edge} className={`${css.resizeHandle} ${css[edge]}`} onPointerDown={(event) =>{  beginResize(edge, event) }} aria-hidden="true" />)}</section></div>}</>
+  return <><button type="button" className={css.trigger} aria-label="Open Many Brick Breaker" title="Many Brick Breaker" onClick={() =>{  setOpen(true) }}><span aria-hidden="true">▦</span>{wide && <span>Brick Breaker</span>}</button>{open && <div className={css.windowLayer}><section role="dialog" aria-label="Many Brick Breaker" ref={modal} className={maximized ? `${css.modal} ${css.maximized}` : css.modal} style={style}><header onPointerDown={beginDrag}><div><strong>Many Brick Breaker</strong><small>Hold ←/→ or A/D to move · Space: launch · P: pause · R: restart</small></div><nav className={css.windowControls}><button type="button" onClick={() =>{  setMaximized(value => !value) }} aria-label={maximized ? 'Restore game window' : 'Maximize game window'} title={maximized ? 'Restore' : 'Maximize'}>{maximized ? '❐' : '□'}</button><button type="button" className={css.close} onClick={() =>{  setOpen(false) }} aria-label="Close Many Brick Breaker">×</button></nav></header><div className={css.gameArea}><GameShell renderGame={(level, onComplete, settings) => <GameCanvas key={level + settings.selectedDifficulty} level={level} onComplete={onComplete} settings={settings} />} /></div>{!maximized && handles.map(edge => <span key={edge} className={`${css.resizeHandle} ${css[edge]}`} onPointerDown={(event) =>{  beginResize(edge, event) }} aria-hidden="true" />)}</section></div>}</>
 }
