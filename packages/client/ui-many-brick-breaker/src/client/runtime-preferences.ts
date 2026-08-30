@@ -1,0 +1,5 @@
+/* oxlint-disable @stylistic/max-len -- compact immutable runtime snapshot. */
+import type { Settings } from './settings.ts'
+export type RuntimePreferences = { allowArrow: boolean; allowAD: boolean; pointer: boolean; velocityScale: number; dropChance: number; reducedMotion: boolean; highContrast: boolean; pauseWhenHidden: boolean }
+export function runtimePreferences(settings: Settings): RuntimePreferences { const difficulty = settings.selectedDifficulty === 'easy' ? { velocityScale: .85, dropChance: .30 } : settings.selectedDifficulty === 'hard' ? { velocityScale: 1.2, dropChance: .18 } : { velocityScale: 1, dropChance: .25 }; return { allowArrow: settings.control !== 'ad', allowAD: settings.control !== 'arrows', pointer: settings.pointer, reducedMotion: settings.reducedMotion, highContrast: settings.highContrast, pauseWhenHidden: settings.pauseWhenHidden, ...difficulty } }
+export function acceptsMoveKey(key: string, prefs: RuntimePreferences): boolean { return prefs.allowArrow && (key === 'ArrowLeft' || key === 'ArrowRight') || prefs.allowAD && (key.toLowerCase() === 'a' || key.toLowerCase() === 'd') }

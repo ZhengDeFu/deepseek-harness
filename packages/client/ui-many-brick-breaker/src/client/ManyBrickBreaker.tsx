@@ -8,29 +8,30 @@ import { completionSummary, type CompletionSummary } from './completion.ts'
 import { brickFromToken, hitBrick, levelComplete, moveBricks, type WebBrick } from './bricks.ts'
 import { beginSubstep, freshCombo, paddleReset, scoreBrick, type ComboState } from './combo.ts'
 import { difficultyProfile, type Settings } from './settings.ts'
+import { acceptsMoveKey, runtimePreferences } from './runtime-preferences.ts'
 
 type Brick = WebBrick
 type PowerUpType = 'expand' | 'slow' | 'life' | 'multiball'
 type PowerUp = { type: PowerUpType; x: number; y: number }
 type ExtraBall = { x: number; y: number; vx: number; vy: number }
-type Game = { paddleX: number; paddleWidth: number; ballX: number; ballY: number; vx: number; vy: number; running: boolean; paused: boolean; score: number; lives: number; won: boolean; over: boolean; bricks: Brick[]; powerUps: PowerUp[]; extraBalls: ExtraBall[]; expandTime: number; combo: ComboState }
+type Game = { dropChance: number; paddleX: number; paddleWidth: number; ballX: number; ballY: number; vx: number; vy: number; running: boolean; paused: boolean; score: number; lives: number; won: boolean; over: boolean; bricks: Brick[]; powerUps: PowerUp[]; extraBalls: ExtraBall[]; expandTime: number; combo: ComboState }
 const W = 960, H = 600, BASE_PW = 170, EXPANDED_PW = 245, PH = 18, BY = 550, R = 8
-const PADDLE_SPEED = 430, DROP_CHANCE = .25, POWER_UP_SPEED = 120, EFFECT_SECONDS = 15
+const PADDLE_SPEED = 430, POWER_UP_SPEED = 120, EFFECT_SECONDS = 15
 const POWER_UP_STYLE: Record<PowerUpType, { label: string; color: string }> = { expand: { label: 'E', color: '#38bdf8' }, slow: { label: 'S', color: '#a78bfa' }, life: { label: '♥', color: '#fb7185' }, multiball: { label: '×3', color: '#fbbf24' } }
 
 function fresh(levelId = 1, settings?: Settings): Game {
-  const profile = difficultyProfile(settings?.selectedDifficulty ?? 'normal'), bricks: Brick[] = [], level = LEVELS[levelId - 1] ?? LEVELS[0]
+  const effective = settings ?? { ...({} as Settings), selectedDifficulty: 'normal' }, profile = difficultyProfile(effective.selectedDifficulty), prefs = runtimePreferences(effective), bricks: Brick[] = [], level = LEVELS[levelId - 1] ?? LEVELS[0]
   for (let row = 0; row < 8; row++) for (let col = 0; col < 12; col++) {
     const token = level?.rows[row]?.[col] ?? '.', brick = brickFromToken(token, row, col)
     if (brick) bricks.push(brick)
   }
-  return { paddleX: (W - profile.paddleWidth) / 2, paddleWidth: profile.paddleWidth, ballX: W / 2, ballY: BY - R, vx: 220, vy: -290, running: false, paused: false, score: 0, lives: profile.lives, won: false, over: false, bricks, powerUps: [], extraBalls: [], expandTime: 0, combo: freshCombo() }
+  return { dropChance: prefs.dropChance, paddleX: (W - profile.paddleWidth) / 2, paddleWidth: profile.paddleWidth, ballX: W / 2, ballY: BY - R, vx: 220 * prefs.velocityScale, vy: -290 * prefs.velocityScale, running: false, paused: false, score: 0, lives: profile.lives, won: false, over: false, bricks, powerUps: [], extraBalls: [], expandTime: 0, combo: freshCombo() }
 }
 
 function resetBall(g: Game) { g.running = false; g.ballX = g.paddleX + g.paddleWidth / 2; g.ballY = BY - R; g.vx = 220; g.vy = -290 }
 
 function spawnPowerUp(g: Game, brick: Brick) {
-  if (brick.kind === 'metal' || Math.random() >= DROP_CHANCE) return
+  if (brick.kind === 'metal' || Math.random() >= g.dropChance) return
   const roll = Math.random() * 74
   const type: PowerUpType = roll < 28 ? 'expand' : roll < 52 ? 'slow' : roll < 60 ? 'life' : 'multiball'
   g.powerUps.push({ type, x: brick.x + 29, y: brick.y + 11 })
@@ -155,21 +156,22 @@ function paint(c: CanvasRenderingContext2D, g: Game) {
 }
 
 function GameCanvas({ level, onComplete, settings }: { level: number; onComplete: (summary: CompletionSummary) => void; settings: Settings }) {
-  const canvas = useRef<HTMLCanvasElement>(null), game = useRef(fresh(level, settings)), completed = useRef(false), started = useRef(performance.now()), pointer = useRef(false), keys = useRef({ left: false, right: false })
+  const prefs = runtimePreferences(settings), canvas = useRef<HTMLCanvasElement>(null), game = useRef(fresh(level, settings)), completed = useRef(false), started = useRef(performance.now()), pointer = useRef(false), keys = useRef({ left: false, right: false })
   const restart = useCallback(() => { game.current = fresh() }, [])
   useEffect(() => {
     const el = canvas.current; if (!el) return
     const context = el.getContext('2d'); if (!context) return
     let frame = 0, last = performance.now()
     const loop = (now: number) => { const dt = Math.min(.025, (now - last) / 1000); last = now; const direction = Number(keys.current.right) - Number(keys.current.left); if (direction) game.current.paddleX = Math.max(0, Math.min(W - game.current.paddleWidth, game.current.paddleX + direction * PADDLE_SPEED * dt)); step(game.current, dt); paint(context, game.current); if (game.current.won && !completed.current) { completed.current = true; const definition = LEVELS[level - 1]; if (definition) onComplete(completionSummary(definition, game.current.score, game.current.lives, (now - started.current) / 1000, game.current.combo.maxCombo)) } frame = requestAnimationFrame(loop) }; frame = requestAnimationFrame(loop)
-    const keyDown = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (e.code === 'ArrowLeft' || key === 'a') { e.preventDefault(); keys.current.left = true } else if (e.code === 'ArrowRight' || key === 'd') { e.preventDefault(); keys.current.right = true } else if (e.code === 'Space') { e.preventDefault(); if (!game.current.over && !game.current.won) game.current.running = true } else if (key === 'p' && !e.repeat) game.current.paused = !game.current.paused; else if (key === 'r' && !e.repeat) restart() }
+    const keyDown = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (acceptsMoveKey(e.code === 'ArrowLeft' ? 'ArrowLeft' : key, prefs) && (e.code === 'ArrowLeft' || key === 'a')) { e.preventDefault(); keys.current.left = true } else if (acceptsMoveKey(e.code === 'ArrowRight' ? 'ArrowRight' : key, prefs) && (e.code === 'ArrowRight' || key === 'd')) { e.preventDefault(); keys.current.right = true } else if (e.code === 'Space') { e.preventDefault(); if (!game.current.over && !game.current.won) game.current.running = true } else if (key === 'p' && !e.repeat) game.current.paused = !game.current.paused; else if (key === 'r' && !e.repeat) restart() }
     const keyUp = (e: KeyboardEvent) => { const key = e.key.toLowerCase(); if (e.code === 'ArrowLeft' || key === 'a') keys.current.left = false; if (e.code === 'ArrowRight' || key === 'd') keys.current.right = false }
     const blur = () => { keys.current.left = false; keys.current.right = false }
-    el.addEventListener('keydown', keyDown); el.addEventListener('keyup', keyUp); el.addEventListener('blur', blur); el.focus()
-    return () => { cancelAnimationFrame(frame); el.removeEventListener('keydown', keyDown); el.removeEventListener('keyup', keyUp); el.removeEventListener('blur', blur) }
-  }, [level, onComplete, restart])
+    const visibility = () => { if (prefs.pauseWhenHidden && document.hidden) game.current.paused = true }
+    el.addEventListener('keydown', keyDown); el.addEventListener('keyup', keyUp); el.addEventListener('blur', blur); document.addEventListener('visibilitychange', visibility); el.focus()
+    return () => { cancelAnimationFrame(frame); el.removeEventListener('keydown', keyDown); el.removeEventListener('keyup', keyUp); el.removeEventListener('blur', blur); document.removeEventListener('visibilitychange', visibility) }
+  }, [level, onComplete, prefs, restart])
   const move = (clientX: number) => { const el = canvas.current; if (!el) return; const r = el.getBoundingClientRect(); game.current.paddleX = Math.max(0, Math.min(W - game.current.paddleWidth, (clientX - r.left) * W / r.width - game.current.paddleWidth / 2)) }
-  return <canvas ref={canvas} className={css.canvas} width={W} height={H} tabIndex={0} aria-label="Many Brick Breaker game" onPointerDown={(e) => { e.currentTarget.focus(); pointer.current = true; move(e.clientX); game.current.running = true; e.currentTarget.setPointerCapture(e.pointerId) }} onPointerMove={(e) => { if (pointer.current || e.pointerType === 'mouse') move(e.clientX) }} onPointerUp={() => { pointer.current = false }} />
+  return <canvas ref={canvas} className={css.canvas} width={W} height={H} tabIndex={0} aria-label="Many Brick Breaker game" onPointerDown={(e) => { e.currentTarget.focus(); pointer.current = true; move(e.clientX); game.current.running = true; e.currentTarget.setPointerCapture(e.pointerId) }} onPointerMove={prefs.pointer ? (e) => { if (pointer.current || e.pointerType === 'mouse') move(e.clientX) } : undefined} onPointerUp={() => { pointer.current = false }} />
 }
 
 const SIZE_KEY = 'dsh.many-brick-breaker.window-size'
